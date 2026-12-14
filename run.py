@@ -3,12 +3,10 @@
 # =============================================================================
 
 import csv
-import importlib
 import json
 import logging
 import random
 import sys
-from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -19,27 +17,11 @@ from textattack.attack_results import SkippedAttackResult, SuccessfulAttackResul
 from textattack.models.wrappers import HuggingFaceModelWrapper
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+from attacks import ATTACK_REGISTRY, build_attack
+from metrics import pct_changed, summarize
+
 ROOT   = Path(__file__).parent
 CONFIG = ROOT / "configs" / "experiment.yaml"
-
-ATTACK_REGISTRY = {
-    "textfooler":      ("textattack.attack_recipes", "TextFoolerJin2019"),
-    "textbugger":      ("textattack.attack_recipes", "TextBuggerLi2018"),
-    "bertattack":      ("textattack.attack_recipes", "BERTAttackLi2020"),
-    "bae":             ("textattack.attack_recipes", "BAEGarg2019"),
-    "pwws":            ("textattack.attack_recipes", "PWWSRen2019"),
-    "a2t":             ("textattack.attack_recipes", "A2TYoo2021"),
-    "clare":           ("textattack.attack_recipes", "CLARELi2020"),
-    "genetic":         ("textattack.attack_recipes", "GeneticAlgorithmAlzantot2018"),
-    "faster_genetic":  ("textattack.attack_recipes", "FasterGeneticAlgorithmJia2019"),
-    "pso":             ("textattack.attack_recipes", "PSOZang2020"),
-    "hotflip":         ("textattack.attack_recipes", "HotFlipEbrahimi2018"),
-    "deepwordbug":     ("textattack.attack_recipes", "DeepWordBugGao2018"),
-    "pruthi":          ("textattack.attack_recipes", "Pruthi2019"),
-    "morpheus":        ("textattack.attack_recipes", "MorpheusTan2020"),
-    "input_reduction": ("textattack.attack_recipes", "InputReductionFeng2018"),
-}
-
 
 def load_config():
     with CONFIG.open() as f:
@@ -82,18 +64,6 @@ def predict(model, tokenizer, text, device, max_length):
         probs = torch.softmax(model(**enc).logits, dim=-1)[0]
     idx = int(probs.argmax())
     return model.config.id2label[idx], float(probs[idx])
-
-
-def pct_changed(orig, pert):
-    if not pert:
-        return None
-    a, b = orig.split(), pert.split()
-    if not a:
-        return 0.0
-    m = SequenceMatcher(a=a, b=b)
-    changed = sum(max(i2-i1, j2-j1)
-                  for tag, i1, i2, j1, j2 in m.get_opcodes() if tag != "equal")
-    return 100.0 * changed / len(a)
 
 
 def print_summary_box(log, s, f, sk, total, oa, aa, asr, ap, aw, aq):
@@ -169,18 +139,11 @@ def run_single(arch, ckpt_path, dataset, texts, labels, attack, attack_name,
         for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    # Compute metrics
-    s    = sum(1 for r in records if r["result_type"] == "successful")
-    fail = sum(1 for r in records if r["result_type"] == "failed")
-    sk   = sum(1 for r in records if r["result_type"] == "skipped")
-    tot  = len(records)
-    oa   = sum(1 for r in records if r["original_output"] == r["ground_truth_output"]) / tot
-    aa   = sum(1 for r in records if (r["perturbed_output"] or r["original_output"]) == r["ground_truth_output"]) / tot
-    asr  = s / (s + fail) if (s + fail) else 0.0
-    pcts = [r["pct_words_changed"] for r in records if r["pct_words_changed"] is not None]
-    ap   = float(np.mean(pcts)) if pcts else 0.0
-    aw   = float(np.mean([len(t.split()) for t in texts]))
-    aq   = float(np.mean([r["num_queries"] for r in records]))
+    # Compute metrics (shared, unit-tested implementation in metrics.py)
+    m    = summarize(records, texts)
+    s, fail, sk, tot = m["num_success"], m["num_fail"], m["num_skip"], m["N"]
+    oa, aa, asr = m["original_accuracy"], m["accuracy_under_attack"], m["attack_success_rate"]
+    ap, aw, aq  = m["avg_perturbed_word_pct"], m["avg_words_per_input"], m["avg_num_queries"]
 
     summary = {
         "dataset": dataset_name, "model": arch, "attack": attack_name,
@@ -251,9 +214,6 @@ def main():
     texts  = [str(r[cfg["dataset"]["text_field"]])  for r in ds]
     labels = [str(r[cfg["dataset"]["label_field"]]) for r in ds]
 
-    # Build attack once — shared across all models
-    mod, cls = ATTACK_REGISTRY[attack_name]
-
     print(f"\n[run] dataset = {dataset_name}")
     print(f"[run] attack  = {attack_name}  |  N = {N}  |  seed = {seed}")
     print(f"[run] device  = {device}")
@@ -268,11 +228,9 @@ def main():
             continue
 
         # Rebuild attack wrapper per model (each model needs its own wrapper)
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
         _tokenizer = AutoTokenizer.from_pretrained(ckpt)
         _model     = AutoModelForSequenceClassification.from_pretrained(ckpt).to(device).eval()
-        atk = getattr(importlib.import_module(mod), cls).build(
-                  HuggingFaceModelWrapper(_model, _tokenizer))
+        atk = build_attack(attack_name, HuggingFaceModelWrapper(_model, _tokenizer))
 
         run_single(
             arch=arch, ckpt_path=ckpt,

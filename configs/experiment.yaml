@@ -18,6 +18,13 @@ models:
     checkpoint: models/tlink_bert_final
   - arch: roberta
     checkpoint: models/tlink_roberta_final
+  # After running codes/07_adversarial_training.py, uncomment to attack the
+  # hardened models too, then compare with codes/08_compare_defense.py.
+  # Keep the `<arch>_robust` naming: the comparison script pairs on it.
+  # - arch: bert_robust
+  #   checkpoint: models/tlink_bert_robust
+  # - arch: roberta_robust
+  #   checkpoint: models/tlink_roberta_robust
 
 # -----------------------------------------------------------------------------
 # ATTACK — change name to switch attack. Runs on ALL models above.
@@ -36,3 +43,18 @@ attack:
 model:
   max_length: 256
   device: auto                      # auto | cuda | cpu
+
+# -----------------------------------------------------------------------------
+# DEFENSE: adversarial training (codes/07_adversarial_training.py)
+# Attacks a sample of TRAIN examples, adds the successful adversarial examples
+# (with their true labels) to the training set, and continues fine-tuning.
+# -----------------------------------------------------------------------------
+defense:
+  arch: bert                # bert | roberta  (needs models/tlink_<arch>_final)
+  attack: a2t               # fast options: a2t | deepwordbug | textbugger | pwws
+  num_adv_examples: 2000    # training examples to attack
+  epochs: 2
+  learning_rate: 2.0e-5
+  batch_size: 16
+  max_length: 256
+  seed: 42
