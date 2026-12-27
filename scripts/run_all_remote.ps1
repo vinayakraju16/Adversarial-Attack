@@ -15,14 +15,16 @@ $LocalRepoPath    = Split-Path -Parent $PSScriptRoot
 $LocalResultsPath = Join-Path $LocalRepoPath "results"
 
 $RequiredRelativeFiles = @(
-    "run_encoder.py",
-    "run_decoder.py",
+    "codes/02_finetune_bert.py",
+    "codes/03_finetune_roberta.py",
+    "run.py",
     "codes/06_results_analysis.py",
     "scripts/run_pipeline_gpu.sh"
 )
 
 $ExcludePatterns = @(
     "models/",
+    "results/",
     "results/",
     ".git/",
     "__pycache__/",
