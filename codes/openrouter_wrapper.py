@@ -103,7 +103,7 @@ class OpenRouterWrapper(ModelWrapper):
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type":  "application/json",
-            "HTTP-Referer":  "https://github.com/thesis-adversarial-nlp",
+            "HTTP-Referer":  "https://github.com/vinayakraju16/Adversarial-Attack",
             "X-Title":       "Adversarial NLP Attack",
         }
         payload = {

@@ -15,7 +15,7 @@ This project fine-tunes BERT and RoBERTa on a temporal relation dataset (TLINK) 
 ## Project Structure
 
 ```
-Thesis work/
+Adversarial-Attack/
 ├── run.py                        <- MAIN FILE: runs the attack
 ├── configs/
 │   └── experiment.yaml           <- ALL CONFIG: change dataset, model, attack here
@@ -197,6 +197,13 @@ Training and attacks are slow on a local machine. Use the college GPU server ins
 
 ### One-command workflow (recommended)
 
+The PowerShell scripts read the server details from environment variables, so set them first:
+
+```powershell
+$env:ADV_REMOTE_HOST = "<user>@<gpu-host>"
+$env:ADV_REMOTE_PATH = "<remote-path>/Adversarial-Attack"
+```
+
 This syncs your code to the server, runs the pipeline, and pulls results back:
 
 ```powershell
@@ -207,20 +214,20 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_all_remote.ps1
 
 **Step 1** — SSH into the server:
 ```bash
-ssh scr0179@129.120.60.102
+ssh <user>@<gpu-host>
 ```
 
 **Step 2** — Run the attack on the server:
 ```bash
-cd /home/UNT/scr0179/thesis_work/Adversarial-Attack
+cd <remote-path>/Adversarial-Attack
 source ~/.venvs/advnlp/bin/activate
 python run.py
 ```
 
 **Step 3** — Pull results back to your local machine (run in a new local terminal):
 ```powershell
-subst T: "D:\Thesis work"
-scp -r scr0179@129.120.60.102:/home/UNT/scr0179/thesis_work/Adversarial-Attack/results/. T:\results_remote
+subst T: "D:\My Projects"
+scp -r <user>@<gpu-host>:<remote-path>/Adversarial-Attack/results/. T:\results_remote
 ```
 
 ### Pull trained models from GPU to local
@@ -261,6 +268,6 @@ python codes/predict.py
 | `Unknown attack 'xyz'` | Check `ATTACKS.md` for valid attack names |
 | Attack is very slow | Run on the GPU server, not locally |
 | `CUDA not available` | Set `device: cpu` in the YAML, or run on the GPU server |
-| `scp` fails with spaces in path | Use `subst T: "D:\Thesis work"` first, then scp to `T:\...` |
+| `scp` fails with spaces in path | Use `subst T: "D:\My Projects"` first, then scp to `T:\...` |
 
 

@@ -3,8 +3,8 @@ $ErrorActionPreference = "Stop"
 # ============================================================================
 # USER-EDITABLE VARIABLES - update these if your host or paths ever change
 # ============================================================================
-$RemoteHost     = "scr0179@129.120.60.102"
-$RemoteRepoPath = "/home/UNT/scr0179/thesis_work/Adversarial-Attack"
+$RemoteHost     = if ($env:ADV_REMOTE_HOST) { $env:ADV_REMOTE_HOST } else { throw "Set `$env:ADV_REMOTE_HOST (e.g. user@gpu-server)" }
+$RemoteRepoPath = if ($env:ADV_REMOTE_PATH) { $env:ADV_REMOTE_PATH } else { "~/adversarial-attack" }
 $RsyncExe       = "C:\Program Files\Git\usr\bin\rsync.exe"
 # ============================================================================
 

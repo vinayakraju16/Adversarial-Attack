@@ -1,7 +1,7 @@
 
 ============================================================
   Model : roberta  |  Attack : pwws  |  N : 200
-  Output: /home/UNT/scr0179/thesis_work/Adversarial-Attack/results/tlink-extr-classification-sentence/pwws/roberta
+  Output: Adversarial-Attack/results/tlink-extr-classification-sentence/pwws/roberta
 ============================================================
 
 [Succeeded / Failed / Skipped / Total] 137 / 25 / 38 / 200
@@ -20,4 +20,4 @@
 | Avg num queries:              | 175.79 |
 +-------------------------------+--------+
 
-[run] Results saved to: /home/UNT/scr0179/thesis_work/Adversarial-Attack/results/tlink-extr-classification-sentence/pwws/roberta
+[run] Results saved to: Adversarial-Attack/results/tlink-extr-classification-sentence/pwws/roberta

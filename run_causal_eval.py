@@ -163,7 +163,7 @@ def call_openrouter(prompt: str, model_id: str, api_key: str, base_url: str,
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://github.com/thesis-adversarial-nlp",
+        "HTTP-Referer": "https://github.com/vinayakraju16/Adversarial-Attack",
         "X-Title": "Causal Reasoning Eval",
     }
     payload = {
