@@ -197,7 +197,7 @@ Training and attacks are slow on a local machine. Use the college GPU server ins
 
 ### One-command workflow (recommended)
 
-The PowerShell scripts read the server details from environment variables, so set them first:
+Both PowerShell scripts read the server details from two environment variables, so set them first:
 
 ```powershell
 $env:ADV_REMOTE_HOST = "<user>@<gpu-host>"
@@ -226,8 +226,7 @@ python run.py
 
 **Step 3** — Pull results back to your local machine (run in a new local terminal):
 ```powershell
-subst T: "D:\My Projects"
-scp -r <user>@<gpu-host>:<remote-path>/Adversarial-Attack/results/. T:\results_remote
+scp -r <user>@<gpu-host>:<remote-path>/Adversarial-Attack/results/. .\results_remote
 ```
 
 ### Pull trained models from GPU to local
@@ -268,6 +267,4 @@ python codes/predict.py
 | `Unknown attack 'xyz'` | Check `ATTACKS.md` for valid attack names |
 | Attack is very slow | Run on the GPU server, not locally |
 | `CUDA not available` | Set `device: cpu` in the YAML, or run on the GPU server |
-| `scp` fails with spaces in path | Use `subst T: "D:\My Projects"` first, then scp to `T:\...` |
-
-
+| `scp` fails with spaces in path | Map the folder to a drive first, e.g. `subst T: "D:\My Projects"`, then scp to `T:\...` |
