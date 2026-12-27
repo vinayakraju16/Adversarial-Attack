@@ -1,10 +1,23 @@
-torch
-transformers
-datasets
-evaluate
-textattack
-scikit-learn
-pandas
-numpy
-pyyaml
-tensorflow-hub
+# Tested versions (Python 3.10, Windows 11, RTX 4050). Install torch first with the
+# CUDA build for your GPU:  pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0
+transformers==4.57.6
+datasets==5.0.1
+evaluate==0.4.6
+accelerate==1.15.0
+peft==0.21.3           # LoRA fine-tuning of small Qwen models
+textattack==0.3.11
+sentence-transformers==5.7.0      # needed by the a2t attack
+torchfile==0.1.0                  # needed by genetic and faster_genetic (Google LM)
+scikit-learn==1.7.2
+pandas==2.3.3
+numpy==2.2.6
+PyYAML==6.0.5
+requests==2.34.2
+# Universal Sentence Encoder constraint (textfooler, bae, ...)
+tensorflow==2.22.0
+tensorflow-hub==0.16.1
+# tests (pytest 9.x crashes at startup in this environment)
+pytest==8.4.2
+streamlit==1.65.0                 # dashboard (dashboard/app.py)
+plotly==7.2.0                     # dashboard charts

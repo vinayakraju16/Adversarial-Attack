@@ -1,5 +1,6 @@
 # =============================================================================
-# experiment.yaml — Edit this file, then run:  python run.py
+# experiment.yaml: edit, then run   python run.py
+# Any field can be overridden on the command line: python run.py --help
 # =============================================================================
 
 dataset:
@@ -7,32 +8,55 @@ dataset:
   text_field: text
   label_field: label
   split: test
+  sample_size: 200          # examples to attack (null = whole split)
+  stratify: true            # keep each class's share of the split
 
-# -----------------------------------------------------------------------------
-# MODELS — list all models to run. The attack runs on each one automatically.
-# To add a model: add a new entry with arch + checkpoint.
-# To skip a model: remove or comment out its entry.
-# -----------------------------------------------------------------------------
-models:
-  - arch: bert
-    checkpoint: models/tlink_bert_final
-  - arch: roberta
-    checkpoint: models/tlink_roberta_final
-
-# -----------------------------------------------------------------------------
-# ATTACK — change name to switch attack. Runs on ALL models above.
-#
-#   textfooler | textbugger | bertattack | bae | pwws | a2t | clare
-#   genetic | faster_genetic | pso | hotflip | deepwordbug | pruthi
-#   morpheus | input_reduction
-#
-#   See ATTACKS.md for details.
-# -----------------------------------------------------------------------------
 attack:
-  name: pwws
-  num_examples: 200
-  seed: 42
+  name: pwws                # see ATTACKS.md, or: python run.py --list
+  protect_entity_markers: true   # never edit <e1>/<e2>/<t1> tags or the words inside them
+  query_budget: null        # max model queries per example (null = recipe default)
 
-model:
+# -----------------------------------------------------------------------------
+# TARGETS: models to attack. Every enabled target is attacked in turn.
+#   type hf:     a fine-tuned checkpoint (train with: python train.py --arch bert)
+#   type ollama: a local LLM served by Ollama, prompted to pick an option letter;
+#                label scores come from the letter log-probabilities.
+# -----------------------------------------------------------------------------
+targets:
+  - name: bert
+    type: hf
+    checkpoint: models/tlink_bert_final
+  - name: roberta
+    type: hf
+    checkpoint: models/tlink_roberta_final
+  - name: distilbert
+    type: hf
+    checkpoint: models/tlink_distilbert_final
+    enabled: false
+  - name: qwen3-0.6b-ft          # Qwen3-0.6B fine-tuned with LoRA: python train.py --arch qwen3-0.6b
+    type: hf
+    checkpoint: models/tlink_qwen3-0.6b_final
+  - name: qwen3-1.7b
+    type: ollama
+    model: qwen3:1.7b
+    fewshot: 6              # in-context examples from the train split (0 = zero-shot)
+    query_budget: 300       # LLM queries are slow; cap per example
+    enabled: false
+  - name: qwen3.5-4b
+    type: ollama
+    model: qwen3.5:4b
+    fewshot: 6
+    query_budget: 300
+    enabled: false
+  - name: qwen3-8b
+    type: ollama
+    model: qwen3:8b
+    fewshot: 6
+    query_budget: 300
+    enabled: false
+
+runtime:
+  device: auto              # auto | cuda | cpu
   max_length: 256
-  device: auto                      # auto | cuda | cpu
+  batch_size: 32
+  seed: 42

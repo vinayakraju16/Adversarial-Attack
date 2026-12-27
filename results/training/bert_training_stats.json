@@ -1,0 +1,84 @@
+{
+  "name": "bert",
+  "base_model": "bert-base-uncased",
+  "dataset": "mdg-nlp/tlink-extr-classification-sentence",
+  "seed": 42,
+  "epochs": 3,
+  "lr": 2e-05,
+  "batch_size": 32,
+  "max_length": 256,
+  "lora": false,
+  "train_samples": 61440,
+  "val_samples": 7422,
+  "test_samples": 8092,
+  "final_train_loss": 0.6197,
+  "val_accuracy": 0.8341,
+  "val_macro_f1": 0.5544,
+  "test_accuracy": 0.8169,
+  "test_macro_f1": 0.5307,
+  "test_per_class": {
+    "AFTER": {
+      "precision": 0.8380530973451328,
+      "recall": 0.8744228993536473,
+      "f1-score": 0.8558517849073656,
+      "support": 3249.0
+    },
+    "BEFORE": {
+      "precision": 0.796368989205103,
+      "recall": 0.8238578680203046,
+      "f1-score": 0.8098802395209581,
+      "support": 1970.0
+    },
+    "DURING": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 24.0
+    },
+    "IDENTITY": {
+      "precision": 0.5,
+      "recall": 0.037037037037037035,
+      "f1-score": 0.06896551724137931,
+      "support": 27.0
+    },
+    "INCLUDES": {
+      "precision": 0.6956521739130435,
+      "recall": 0.31788079470198677,
+      "f1-score": 0.43636363636363634,
+      "support": 151.0
+    },
+    "IS_INCLUDED": {
+      "precision": 0.8835070508890251,
+      "recall": 0.9137603043753963,
+      "f1-score": 0.8983790523690773,
+      "support": 1577.0
+    },
+    "NONE": {
+      "precision": 0.7379912663755459,
+      "recall": 0.7263610315186246,
+      "f1-score": 0.7321299638989169,
+      "support": 698.0
+    },
+    "SIMULTANEOUS": {
+      "precision": 0.5418181818181819,
+      "recall": 0.37626262626262624,
+      "f1-score": 0.44411326378539495,
+      "support": 396.0
+    },
+    "accuracy": 0.8168561542263965,
+    "macro avg": {
+      "precision": 0.624173844943254,
+      "recall": 0.5086978201587029,
+      "f1-score": 0.530710432260841,
+      "support": 8092.0
+    },
+    "weighted avg": {
+      "precision": 0.8073644863385298,
+      "recall": 0.8168561542263965,
+      "f1-score": 0.809134803747311,
+      "support": 8092.0
+    }
+  },
+  "train_minutes": 35.4,
+  "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU"
+}

@@ -3,9 +3,6 @@ $ErrorActionPreference = "Stop"
 # ============================================================================
 # USER-EDITABLE VARIABLES - update these if your host or paths ever change
 # ============================================================================
-# Set these as environment variables (kept out of the repo), e.g. in PowerShell:
-#   $env:ADV_REMOTE_HOST = "user@your-gpu-server"
-#   $env:ADV_REMOTE_PATH = "~/adversarial-attack"
 $RemoteHost     = if ($env:ADV_REMOTE_HOST) { $env:ADV_REMOTE_HOST } else { throw "Set `$env:ADV_REMOTE_HOST (e.g. user@gpu-server)" }
 $RemoteRepoPath = if ($env:ADV_REMOTE_PATH) { $env:ADV_REMOTE_PATH } else { "~/adversarial-attack" }
 $RsyncExe       = "C:\Program Files\Git\usr\bin\rsync.exe"
@@ -162,7 +159,7 @@ Write-Host "[INFO] Phase 3/3: Pulling results back to local results/ ..."
 
 if ($UseRsync) {
     $localResultsRsyncPath = (Convert-ToRsyncPath $LocalResultsPath).TrimEnd("/") + "/"
-    $pullArgs = @("-az", "--delete", "${RemoteHost}:${RemoteRepoPath}/results/", $localResultsRsyncPath)
+    $pullArgs = @("-az", "${RemoteHost}:${RemoteRepoPath}/results/", $localResultsRsyncPath)
     Invoke-Checked -Label "rsync GPU results to local results/" -FilePath $RsyncExe -Arguments $pullArgs
 } else {
     Write-Host "[INFO]   Packing remote results/ ..."
