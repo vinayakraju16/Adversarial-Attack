@@ -21,9 +21,8 @@ if [[ ! -f "${VENV_PATH}" ]]; then
   exit 1
 fi
 
-require_file "${REPO_ROOT}/codes/02_finetune_bert.py"
-require_file "${REPO_ROOT}/codes/03_finetune_roberta.py"
-require_file "${REPO_ROOT}/run.py"
+require_file "${REPO_ROOT}/run_encoder.py"
+require_file "${REPO_ROOT}/run_decoder.py"
 require_file "${REPO_ROOT}/codes/06_results_analysis.py"
 require_file "${REPO_ROOT}/configs/experiment.yaml"
 
@@ -51,14 +50,11 @@ if torch.cuda.is_available():
     print(f"[INFO] device_name = {torch.cuda.get_device_name(torch.cuda.current_device())}")
 PY
 
-# Uncomment below to retrain from scratch
-# echo "[INFO] Running BERT fine-tuning"
-# python codes/02_finetune_bert.py
-# echo "[INFO] Running RoBERTa fine-tuning"
-# python codes/03_finetune_roberta.py
+echo "[INFO] Running encoder pipeline (train + attack)"
+python run_encoder.py
 
-echo "[INFO] Running attacks"
-python run.py
+echo "[INFO] Running decoder pipeline (train + attack)"
+python run_decoder.py
 
 echo "[INFO] Running results analysis"
 python codes/06_results_analysis.py
