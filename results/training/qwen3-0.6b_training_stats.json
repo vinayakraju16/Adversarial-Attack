@@ -1,0 +1,84 @@
+{
+  "name": "qwen3-0.6b",
+  "base_model": "Qwen/Qwen3-0.6B",
+  "dataset": "mdg-nlp/tlink-extr-classification-sentence",
+  "seed": 42,
+  "epochs": 1.0,
+  "lr": 0.0002,
+  "batch_size": 16,
+  "max_length": 256,
+  "lora": true,
+  "train_samples": 24000,
+  "val_samples": 7422,
+  "test_samples": 8092,
+  "final_train_loss": 0.8687,
+  "val_accuracy": 0.7864,
+  "val_macro_f1": 0.4462,
+  "test_accuracy": 0.7703,
+  "test_macro_f1": 0.4226,
+  "test_per_class": {
+    "AFTER": {
+      "precision": 0.7468290208016235,
+      "recall": 0.9061249615266236,
+      "f1-score": 0.818801279376999,
+      "support": 3249.0
+    },
+    "BEFORE": {
+      "precision": 0.7574819401444789,
+      "recall": 0.7451776649746192,
+      "f1-score": 0.7512794268167861,
+      "support": 1970.0
+    },
+    "DURING": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 24.0
+    },
+    "IDENTITY": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 27.0
+    },
+    "INCLUDES": {
+      "precision": 0.75,
+      "recall": 0.09933774834437085,
+      "f1-score": 0.17543859649122806,
+      "support": 151.0
+    },
+    "IS_INCLUDED": {
+      "precision": 0.8998655913978495,
+      "recall": 0.8490805326569436,
+      "f1-score": 0.8737357259380097,
+      "support": 1577.0
+    },
+    "NONE": {
+      "precision": 0.6974921630094044,
+      "recall": 0.6375358166189111,
+      "f1-score": 0.6661676646706587,
+      "support": 698.0
+    },
+    "SIMULTANEOUS": {
+      "precision": 0.3384615384615385,
+      "recall": 0.05555555555555555,
+      "f1-score": 0.09544468546637744,
+      "support": 396.0
+    },
+    "accuracy": 0.7702669303015324,
+    "macro avg": {
+      "precision": 0.5237662817268618,
+      "recall": 0.411601534959628,
+      "f1-score": 0.4226084223450074,
+      "support": 8092.0
+    },
+    "weighted avg": {
+      "precision": 0.7503590271026743,
+      "recall": 0.7702669303015324,
+      "f1-score": 0.7473380401364508,
+      "support": 8092.0
+    }
+  },
+  "train_minutes": 40.0,
+  "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU"
+}

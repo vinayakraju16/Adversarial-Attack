@@ -1,270 +1,181 @@
 # Adversarial Robustness of Temporal Relation Classifiers
 
-This project fine-tunes BERT and RoBERTa on a temporal relation dataset (TLINK) and tests how vulnerable they are to adversarial text attacks. The entire pipeline is controlled from a single config file.
+Fine-tune BERT / RoBERTa (or any Hugging Face encoder) on the TLINK temporal relation
+dataset, then measure how easily adversarial word substitutions fool them. Local LLMs
+served by [Ollama](https://ollama.com) (Qwen3, Qwen3.5, ...) can be attacked the same way.
+
+Everything runs on a single laptop GPU (tested on an RTX 4050, 6 GB).
+
+## Key results
+
+- **Three fine-tuned models:** BERT (81.7% test accuracy), RoBERTa (80.7%) and Qwen3-0.6B with LoRA (77.0%), scored on 8,092 test examples.
+- **33 attack runs:** 11 published attacks on each model, 200 examples per run. Mean attack success rate: RoBERTa 31.5%, BERT 27.3%, Qwen3-0.6B 19.2%.
+- **Evaluation matters:** protecting the marked event words cut PWWS success on BERT from 72.6% to 26.1%. Most of the unprotected "successes" had changed the question instead of fooling the model.
+
+Full tables and caveats are under [Results](#results-laptop-run-1619-dec-2026).
 
 ---
 
-## What This Project Does
-
-1. **Train** — Fine-tune BERT or RoBERTa on the TLINK dataset
-2. **Attack** — Run adversarial attacks to fool the trained model
-3. **Analyse** — View results showing how often and how easily the model was fooled
-
----
-
-## Project Structure
-
-```
-Adversarial-Attack/
-├── run.py                        <- MAIN FILE: runs the attack
-├── configs/
-│   └── experiment.yaml           <- ALL CONFIG: change dataset, model, attack here
-├── codes/
-│   ├── 02_finetune_bert.py       <- trains BERT
-│   ├── 03_finetune_roberta.py    <- trains RoBERTa
-│   ├── 06_results_analysis.py    <- combines results across runs
-│   └── predict.py                <- test the model locally
-├── scripts/
-│   ├── run_all_remote.ps1        <- Windows: sync + run on GPU server + pull results
-│   ├── run_pipeline_gpu.sh       <- GPU server: runs the full pipeline
-│   ├── run_all_attacks.sh        <- GPU server: runs all attacks on both models
-│   └── pull_models.ps1           <- Windows: pull trained models from GPU server
-├── models/                       <- saved model checkpoints (created after training)
-├── results/                      <- attack results (created after running attacks)
-├── requirements.txt
-└── ATTACKS.md                    <- list of all 15 supported attack methods
-```
-
----
-
-## Step 0 — Prerequisites
-
-- Python 3.10 or higher
-- pip
-- A GPU is recommended (attacks are slow on CPU)
-
-Install all dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## Step 1 — Configure the Experiment
-
-Open `configs/experiment.yaml`. This is the **only file you need to edit**.
-
-```yaml
-dataset:
-  name: mdg-nlp/tlink-extr-classification-sentence   # HuggingFace dataset
-  text_field: text                                    # column with input text
-  label_field: label                                  # column with the label
-  split: test                                         # which split to attack
-
-model:
-  arch: bert                          # bert | roberta | distilbert | albert
-  checkpoint_out_dir: models/tlink_bert_final  # where the trained model is saved
-  max_length: 256
-  device: auto                        # auto | cuda | cpu
-
-attack:
-  name: pwws                          # which attack to use (see ATTACKS.md)
-  num_examples: 200                   # how many examples to attack
-
-project:
-  seed: 42
-```
-
-**To switch to RoBERTa**, change:
-```yaml
-model:
-  arch: roberta
-  checkpoint_out_dir: models/tlink_roberta_final
-```
-
-**To switch attack**, change:
-```yaml
-attack:
-  name: bertattack    # or: bae, a2t, deepwordbug, textfooler, etc.
-```
-
-See `ATTACKS.md` for all 15 available attack names.
-
----
-
-## Step 2 — Train the Model
-
-> Skip this step if models are already trained and saved in `models/`.
-
-**Train BERT:**
-```bash
-python codes/02_finetune_bert.py
-```
-
-**Train RoBERTa:**
-```bash
-python codes/03_finetune_roberta.py
-```
-
-Each script:
-- Downloads the TLINK dataset from HuggingFace automatically
-- Trains for 3 epochs
-- Saves the model to `models/tlink_bert_final/` or `models/tlink_roberta_final/`
-- Saves training statistics to `models/tlink_bert_final/training_stats.json`
-
-Training takes around 90 minutes per model on a GPU.
-
----
-
-## Step 3 — Run the Attack
-
-Make sure `configs/experiment.yaml` has the right model and attack set, then:
-
-```bash
-python run.py
-```
-
-This will:
-1. Load the trained model from the checkpoint folder
-2. Load test examples from the dataset
-3. Run the attack on each example
-4. Print a summary box in the terminal
-5. Save all results automatically
-
----
-
-## Step 4 — View Results
-
-Results are saved automatically in this structure:
-
-```
-results/
-  tlink-extr-classification-sentence/    <- dataset name
-    pwws/                                 <- attack name
-      bert/                               <- model name
-        attacks.jsonl    <- every example: original text, perturbed text, scores, labels
-        summary.csv      <- overall metrics for this run
-        stats.json       <- same metrics in JSON format for easy reuse
-        run.log          <- full terminal output saved to file
-      roberta/
-        attacks.jsonl
-        summary.csv
-        stats.json
-        run.log
-```
-
-### What the columns mean
-
-| Column | Meaning |
-|--------|---------|
-| `original_text` | The original sentence before any attack |
-| `perturbed_text` | The sentence after the attack changed some words |
-| `original_score` | Model confidence on the original text (0 to 1) |
-| `perturbed_score` | Model confidence after the attack (0 to 1) |
-| `original_output` | What the model predicted originally (e.g. AFTER, BEFORE) |
-| `perturbed_output` | What the model predicted after the attack |
-| `ground_truth_output` | The correct label from the dataset |
-| `num_queries` | How many times the attack called the model |
-| `result_type` | `successful` = attack fooled the model, `failed` = model held correct, `skipped` = model was already wrong |
-| `pct_words_changed` | Percentage of words that were changed |
-
-### Terminal output after each run
-
-```
-[Succeeded / Failed / Skipped / Total] 148 / 24 / 28 / 200
-
-+------------------------------+--------+
-| Attack Results               |        |
-+------------------------------+--------+
-| Number of successful attacks:| 148    |
-| Number of failed attacks:    | 24     |
-| Number of skipped attacks:   | 28     |
-| Original accuracy:           | 86.0%  |
-| Accuracy under attack:       | 12.0%  |
-| Attack success rate:         | 86.05% |
-| Average perturbed word %:    | 9.96%  |
-| Average num. words per input:| 35.24  |
-| Avg num queries:             | 186.70 |
-+------------------------------+--------+
-```
-
----
-
-## Running on the GPU Server (Recommended for Speed)
-
-Training and attacks are slow on a local machine. Use the college GPU server instead.
-
-### One-command workflow (recommended)
-
-Both PowerShell scripts read the server details from two environment variables, so set them first:
+## Setup
 
 ```powershell
-$env:ADV_REMOTE_HOST = "<user>@<gpu-host>"
-$env:ADV_REMOTE_PATH = "<remote-path>/Adversarial-Attack"
+python -m venv .venv
+.venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m pytest -q tests          # 15 unit tests, ~20 s
 ```
 
-This syncs your code to the server, runs the pipeline, and pulls results back:
+For LLM targets, install Ollama and pull a model, e.g. `ollama pull qwen3:1.7b`.
+
+The TextAttack 0.3.11 wheel is missing a data file that TextBugger needs. Fetch it once:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\run_all_remote.ps1
+curl.exe -L -o .venv\Lib\site-packages\textattack\shared\intentional_homoglyphs.txt https://raw.githubusercontent.com/QData/TextAttack/master/textattack/shared/intentional_homoglyphs.txt
 ```
 
-### Manual workflow
+`advattack/attacks.py` also patches TextAttack's BERT-Attack so it skips words that split into more than 4 subwords (as the reference implementation does). Without that patch, one long token can stall the attack for hours. The patch also makes it actually rank candidates by perplexity.
 
-**Step 1** — SSH into the server:
+## 1. Train
+
+```powershell
+.venv\Scripts\python train.py --arch bert        # ~45 min on an RTX 4050
+.venv\Scripts\python train.py --arch roberta
+.venv\Scripts\python train.py --base-model microsoft/deberta-v3-small --name deberta-small
+```
+
+- Best epoch is chosen on the **validation** split by macro-F1; the test split is scored once at the end.
+- Writes `models/tlink_<name>_final/` with `training_stats.json` (val/test accuracy, macro-F1, per-class report).
+- `--max-train-samples 2000 --epochs 1` gives a 30-second smoke test.
+
+## 2. Attack
+
+Targets and defaults live in [configs/experiment.yaml](configs/experiment.yaml). Command-line flags override them:
+
+```powershell
+.venv\Scripts\python run.py --list                                  # attacks and targets
+.venv\Scripts\python run.py                                         # config defaults
+.venv\Scripts\python run.py --attack pwws textfooler --n 100        # several attacks
+.venv\Scripts\python run.py --targets qwen3-1.7b --attack pwws --n 50
+```
+
+- **Sampling:** a seeded, stratified sample of the test split (not the first N rows).
+- **Entity markers are protected:** `<e1>…</e1>`, `<e2>…</e2>`, `<t1>…</t1>` and the words inside them are never edited, since changing them changes the question. `--no-protect-markers` turns this off (results go to `<attack>_unprotected/`).
+- **Resumable:** each example is appended to `attacks.jsonl` as it finishes; rerun the same command to continue. `--fresh` starts over.
+- **LLM targets** pick an option letter; label probabilities come from the letter log-probabilities, so score-based attacks work. `hotflip` needs gradients and is skipped for them. Set `query_budget` to bound runtime.
+
+Results: `results/<dataset>/<attack>/<target>/`
+
+| File | Contents |
+|---|---|
+| `attacks.jsonl` | per example: original/perturbed text, gold label, predictions, confidences, queries, result type |
+| `summary.csv` | headline metrics |
+| `stats.json` | metrics, per-class breakdown, full config, sample ids, library versions, GPU |
+| `run.log` | log |
+
+## 3. Analyse
+
+```powershell
+.venv\Scripts\python codes\06_results_analysis.py
+```
+
+Prints every run and writes `results/combined_summary.csv` and `results/combined_summary.md`
+(model × attack grid of attack success rate and accuracy under attack).
+
+Metric definitions (same as TextAttack): *original accuracy* = correct before attack;
+*accuracy under attack* = still correct after attack; *attack success rate* = successful /
+(successful + failed); *perturbed word %* is averaged over successful attacks.
+
+## Batch run
+
 ```bash
-ssh <user>@<gpu-host>
+bash scripts/run_all_attacks.sh 50     # 12 word-level attacks x every enabled target
 ```
 
-**Step 2** — Run the attack on the server:
-```bash
-cd <remote-path>/Adversarial-Attack
-source ~/.venvs/advnlp/bin/activate
-python run.py
-```
-
-**Step 3** — Pull results back to your local machine (run in a new local terminal):
-```powershell
-scp -r <user>@<gpu-host>:<remote-path>/Adversarial-Attack/results/. .\results_remote
-```
-
-### Pull trained models from GPU to local
+## Dashboard
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\pull_models.ps1
+.venv\Scripts\streamlit run dashboard\app.py
+```
+
+Opens at http://localhost:8501. It has four pages:
+
+| Page | What it does |
+|---|---|
+| ⚔️ Live attack | Pick a model and an attack. Generate random test sentences, or type your own with `<e1>`/`<e2>` markers, then watch each one get attacked. Live counters show successes, failures, attack success rate, and clean accuracy against accuracy under attack. Changed words are highlighted and class probabilities are shown before and after. The results can be downloaded as CSV. |
+| ⚖️ Model compare | One sentence and one attack, run against BERT, RoBERTa and Qwen side by side. |
+| 📊 Results | Everything under `results/`: a model × attack heatmap, clean vs. attacked accuracy, which relation types break most, and a browser for adversarial examples. |
+| 📡 Batch monitor | Follows a running `run.py` batch, with progress, success rate so far, time left and the latest examples. It refreshes every 10 seconds. |
+
+For live demos, use the fast attacks (DeepWordBug, PWWS, TextFooler, TextBugger), which take about 1–2 seconds per sentence. Show CLARE, Genetic and PSO from the Results page. If a batch is using the GPU, switch the sidebar to **cpu** for live attacks.
+
+## Quick checks
+
+```powershell
+.venv\Scripts\python codes\predict.py --target bert --n 20
+.venv\Scripts\python codes\predict.py --target qwen3-1.7b --n 20
 ```
 
 ---
 
-## Running All Attacks at Once
+## Results (laptop run, 16–19 Dec 2026)
 
-To run all attacks on both BERT and RoBERTa in one go (on the GPU server):
+RTX 4050 6 GB, seed 42. Attacks use 200 stratified test examples with entity markers protected.
 
-```bash
-bash scripts/run_all_attacks.sh
+**Clean test-set performance** (full test split, 8,092 examples)
+
+| Model | Training | Test acc | Test macro-F1 |
+|---|---|---|---|
+| BERT-base | 61k examples, 3 epochs | 81.7% | 0.531 |
+| RoBERTa-base | 61k examples, 3 epochs | 80.7% | 0.541 |
+| Qwen3-0.6B + LoRA | 24k examples, 1 epoch | 77.0% | 0.423 |
+
+Prompted Qwen models through Ollama (no fine-tuning) scored 5–25% on a 60-example check,
+below the 38% majority-class baseline, so they were not attacked.
+
+**Attack success rate** (accuracy under attack in brackets; every run N=200, 0 errors)
+
+| Attack | BERT | RoBERTa | Qwen3-0.6B-ft |
+|---|---|---|---|
+| CLARE ¹ | 66.2% (26.5%) | 66.9% (27.0%) | 45.1% (42.0%) |
+| TextFooler | 46.5% (42.0%) | 52.1% (39.0%) | 32.0% (52.0%) |
+| BERT-Attack | 38.2% (48.5%) | 38.0% (50.5%) | 32.0% (52.0%) |
+| TextBugger | 27.4% (57.0%) | 42.3% (47.0%) | 20.9% (60.5%) |
+| PWWS | 26.1% (58.0%) | 34.4% (53.5%) | 22.2% (59.5%) |
+| DeepWordBug | 23.6% (60.0%) | 36.8% (51.5%) | 17.6% (63.0%) |
+| Genetic (Alzantot) ¹ | 21.7% (61.5%) | 22.7% (63.0%) | 11.1% (68.0%) |
+| Faster Genetic ² | 17.8% (64.5%) | 18.4% (66.5%) | 9.2% (69.5%) |
+| BAE | 14.0% (67.5%) | 19.6% (65.5%) | 12.4% (67.0%) |
+| A2T | 14.0% (67.5%) | 11.7% (72.0%) | 5.9% (72.0%) |
+| PSO ¹ | 5.1% (74.5%) | 3.7% (78.5%) | 2.6% (74.5%) |
+| **Mean (11 attacks)** | **27.3%** | **31.5%** | **19.2%** |
+| Clean accuracy on the 200 | 78.5% | 81.5% | 76.5% |
+
+¹ Query budget 2,000 per example. ² No query budget (about 6,300 queries per example; ~5.5 h per model).
+HotFlip is not reported: TextAttack only supports it on its own word-level LSTM models, not subword transformers.
+
+Qwen3-0.6B-ft is the hardest to fool on every attack, RoBERTa the easiest on average. SIMULTANEOUS and
+NONE relations break most often; IS_INCLUDED is the most stable.
+
+**Entity-marker protection matters:** PWWS on BERT without the constraint reaches 72.6% success,
+but 85% of those "successes" rewrote a marked event word (e.g. `<e1>found</e1>` → `<e1>chance</e1>`),
+which changes the question rather than fooling the model.
+
+Caveats: N=200 gives roughly ±7 points of sampling error on each rate; Qwen was trained on less data
+than BERT/RoBERTa; one seed. The summary tables (`results/combined_summary.*`)
+and training stats (`results/training/`) are committed. Model weights, per-example outputs and logs are not;
+regenerate them with the commands above. `results/legacy_imdb/` holds an early pilot on IMDB reviews, not TLINK.
+
+## Layout
+
 ```
-
-This loops through all 12 word-level attacks × 2 models and saves results for each combination separately.
-
----
-
-## Test the Model Locally
-
-To quickly check how the model performs on a few real examples:
-
-```bash
-python codes/predict.py
+advattack/          library: config, data sampling, targets (HF + Ollama), attacks, constraints, metrics, runner, training
+run.py              attack CLI
+train.py            training CLI
+configs/            experiment.yaml
+codes/              predict.py, 06_results_analysis.py, legacy 02/03 training wrappers
+scripts/            batch runner; optional remote-GPU helpers (run_all_remote.ps1, pull_models.ps1),
+                    which read the server from ADV_REMOTE_HOST and ADV_REMOTE_PATH
+results/            summary tables and training stats
+tests/              unit tests
+ATTACKS.md          attack reference
 ```
-
----
-
-## Common Mistakes
-
-| Problem | Fix |
-|---------|-----|
-| `No such file or directory: models/tlink_bert_final` | Run training first: `python codes/02_finetune_bert.py` |
-| `Unknown attack 'xyz'` | Check `ATTACKS.md` for valid attack names |
-| Attack is very slow | Run on the GPU server, not locally |
-| `CUDA not available` | Set `device: cpu` in the YAML, or run on the GPU server |
-| `scp` fails with spaces in path | Map the folder to a drive first, e.g. `subst T: "D:\My Projects"`, then scp to `T:\...` |

@@ -1,52 +1,46 @@
-# =============================================================================
-# run.py — Edit configs/experiment.yaml, then:  python run.py
-# =============================================================================
+"""Run an adversarial attack against one or more targets.
 
-import csv
-import importlib
-import json
+    python run.py                                   # everything from configs/experiment.yaml
+    python run.py --attack textfooler --n 50        # override attack / sample size
+    python run.py --attack pwws textfooler bae      # several attacks in one go
+    python run.py --targets bert qwen3-1.7b         # pick targets by name
+    python run.py --list                            # show attacks and targets
+
+Results: results/<dataset>/<attack>/<target>/{attacks.jsonl, summary.csv, stats.json, run.log}
+Runs resume automatically: rerun the same command to continue after a crash.
+"""
+
+from __future__ import annotations
+
+import argparse
 import logging
 import random
 import sys
-from difflib import SequenceMatcher
-from pathlib import Path
 
 import numpy as np
-import torch
-import yaml
-from datasets import load_dataset
-from textattack.attack_results import SkippedAttackResult, SuccessfulAttackResult
-from textattack.models.wrappers import HuggingFaceModelWrapper
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-ROOT   = Path(__file__).parent
-CONFIG = ROOT / "configs" / "experiment.yaml"
+from advattack.config import RESULTS_DIR, load_config, select_targets
 
-ATTACK_REGISTRY = {
-    "textfooler":      ("textattack.attack_recipes", "TextFoolerJin2019"),
-    "textbugger":      ("textattack.attack_recipes", "TextBuggerLi2018"),
-    "bertattack":      ("textattack.attack_recipes", "BERTAttackLi2020"),
-    "bae":             ("textattack.attack_recipes", "BAEGarg2019"),
-    "pwws":            ("textattack.attack_recipes", "PWWSRen2019"),
-    "a2t":             ("textattack.attack_recipes", "A2TYoo2021"),
-    "clare":           ("textattack.attack_recipes", "CLARELi2020"),
-    "genetic":         ("textattack.attack_recipes", "GeneticAlgorithmAlzantot2018"),
-    "faster_genetic":  ("textattack.attack_recipes", "FasterGeneticAlgorithmJia2019"),
-    "pso":             ("textattack.attack_recipes", "PSOZang2020"),
-    "hotflip":         ("textattack.attack_recipes", "HotFlipEbrahimi2018"),
-    "deepwordbug":     ("textattack.attack_recipes", "DeepWordBugGao2018"),
-    "pruthi":          ("textattack.attack_recipes", "Pruthi2019"),
-    "morpheus":        ("textattack.attack_recipes", "MorpheusTan2020"),
-    "input_reduction": ("textattack.attack_recipes", "InputReductionFeng2018"),
-}
+log = logging.getLogger("advattack")
 
 
-def load_config():
-    with CONFIG.open() as f:
-        return yaml.safe_load(f)
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", default=None, help="YAML config (default configs/experiment.yaml)")
+    p.add_argument("--attack", nargs="+", help="one or more attack names (default: attack.name)")
+    p.add_argument("--targets", nargs="+", help="target names to run (default: all enabled)")
+    p.add_argument("--n", type=int, help="number of examples, overrides dataset.sample_size")
+    p.add_argument("--seed", type=int, help="sampling/attack seed, overrides runtime.seed")
+    p.add_argument("--query-budget", type=int, help="max model queries per example")
+    p.add_argument("--no-protect-markers", action="store_true", help="allow edits to <e1>/<t1> marked words")
+    p.add_argument("--fresh", action="store_true", help="discard previous results for this run instead of resuming")
+    p.add_argument("--list", action="store_true", help="list attacks and targets, then exit")
+    return p.parse_args(argv)
 
 
-def set_seed(seed):
+def set_seed(seed: int) -> None:
+    import torch
+
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -54,236 +48,110 @@ def set_seed(seed):
         torch.cuda.manual_seed_all(seed)
 
 
-def patch_textattack():
-    import textattack
-    _orig = textattack.search_methods.GreedyWordSwapWIR.__init__
-    def _patched(self, *a, **kw):
-        kw.pop("truncate_words_to", None)
-        _orig(self, *a, **kw)
-    textattack.search_methods.GreedyWordSwapWIR.__init__ = _patched
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    cfg = load_config(args.config)
+    from advattack.attacks import ATTACK_REGISTRY, WHITE_BOX, WORD_LEVEL_MODELS_ONLY
 
+    if args.n:
+        cfg["dataset"]["sample_size"] = args.n
+    if args.seed is not None:
+        cfg["runtime"]["seed"] = args.seed
+    if args.query_budget:
+        cfg["attack"]["query_budget"] = args.query_budget
+    if args.no_protect_markers:
+        cfg["attack"]["protect_entity_markers"] = False
 
-def get_logger(log_path: Path):
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    logger = logging.getLogger(str(log_path))
-    logger.setLevel(logging.INFO)
-    logger.handlers = []
-    logger.addHandler(logging.StreamHandler(sys.stdout))
-    logger.addHandler(logging.FileHandler(log_path, mode="w", encoding="utf-8"))
-    logger.propagate = False
-    return logger
+    if args.list:
+        print("Attacks:", ", ".join(sorted(ATTACK_REGISTRY)))
+        for t in cfg["targets"]:
+            where = t.get("checkpoint") or t.get("model")
+            print(f"Target: {t['name']:<16} type={t['type']:<7} {where}  enabled={t.get('enabled', True)}")
+        return 0
 
+    from advattack.attacks import build_attack
+    from advattack.data import fewshot_examples, load_split, sample_indices
+    from advattack.runner import run_attack, setup_logging
+    from advattack.targets import build_target
 
-def predict(model, tokenizer, text, device, max_length):
-    enc = tokenizer(text, return_tensors="pt", truncation=True,
-                    padding=True, max_length=max_length)
-    enc = {k: v.to(device) for k, v in enc.items()}
-    with torch.no_grad():
-        probs = torch.softmax(model(**enc).logits, dim=-1)[0]
-    idx = int(probs.argmax())
-    return model.config.id2label[idx], float(probs[idx])
+    d, a, rt = cfg["dataset"], cfg["attack"], cfg["runtime"]
+    seed = int(rt["seed"])
+    attack_names = args.attack or [a["name"]]
+    unknown = [x for x in attack_names if x not in ATTACK_REGISTRY]
+    if unknown:
+        print(f"Unknown attack(s) {unknown}. Options: {sorted(ATTACK_REGISTRY)}", file=sys.stderr)
+        return 2
+    targets = select_targets(cfg, args.targets)
+    if not targets:
+        print("No targets selected. Add targets in the config or pass --targets.", file=sys.stderr)
+        return 2
 
-
-def pct_changed(orig, pert):
-    if not pert:
-        return None
-    a, b = orig.split(), pert.split()
-    if not a:
-        return 0.0
-    m = SequenceMatcher(a=a, b=b)
-    changed = sum(max(i2-i1, j2-j1)
-                  for tag, i1, i2, j1, j2 in m.get_opcodes() if tag != "equal")
-    return 100.0 * changed / len(a)
-
-
-def print_summary_box(log, s, f, sk, total, oa, aa, asr, ap, aw, aq):
-    rows = [
-        ("Number of successful attacks:", str(s)),
-        ("Number of failed attacks:",     str(f)),
-        ("Number of skipped attacks:",    str(sk)),
-        ("Original accuracy:",            f"{oa*100:.1f}%"),
-        ("Accuracy under attack:",        f"{aa*100:.1f}%"),
-        ("Attack success rate:",          f"{asr*100:.2f}%"),
-        ("Average perturbed word %:",     f"{ap:.2f}%"),
-        ("Average num. words per input:", f"{aw:.2f}"),
-        ("Avg num queries:",              f"{aq:.2f}"),
+    ds = load_split(d["name"], d["split"])
+    labels_all = [str(x) for x in ds[d["label_field"]]]
+    idx = sample_indices(labels_all, d["sample_size"], seed, d.get("stratify", True))
+    has_id = "id" in ds.column_names
+    examples = [
+        {"id": str(ds[i]["id"]) if has_id else str(i), "text": str(ds[i][d["text_field"]]), "label": labels_all[i]}
+        for i in idx
     ]
-    w1 = max(len(r[0]) for r in rows)
-    w2 = max(len(r[1]) for r in rows)
-    sep = f"+{'-'*(w1+2)}+{'-'*(w2+2)}+"
-    log.info(f"\n[Succeeded / Failed / Skipped / Total] {s} / {f} / {sk} / {total}\n")
-    log.info(sep)
-    log.info(f"| {'Attack Results':<{w1}} | {'':<{w2}} |")
-    log.info(sep)
-    for label, val in rows:
-        log.info(f"| {label:<{w1}} | {val:<{w2}} |")
-    log.info(sep)
+    label_names = sorted(set(labels_all))
+    fewshot = None
+    protect = a.get("protect_entity_markers", True)
+    dataset_slug = d["name"].split("/")[-1]
+    failures = []
 
-
-def run_single(arch, ckpt_path, dataset, texts, labels, attack, attack_name,
-               N, seed, max_len, device, dataset_name):
-    """Run the attack for one model and save all results."""
-
-    out_dir = ROOT / "results" / dataset_name.split("/")[-1] / attack_name / arch
-    out_dir.mkdir(parents=True, exist_ok=True)
-    log = get_logger(out_dir / "run.log")
-
-    log.info(f"\n{'='*60}")
-    log.info(f"  Model : {arch}  |  Attack : {attack_name}  |  N : {N}")
-    log.info(f"  Output: {out_dir}")
-    log.info(f"{'='*60}")
-
-    tokenizer = AutoTokenizer.from_pretrained(ckpt_path)
-    model     = AutoModelForSequenceClassification.from_pretrained(ckpt_path).to(device).eval()
-    label2id  = {str(k): int(v) for k, v in model.config.label2id.items()}
-
-    records = []
-    for text, label in zip(texts, labels):
-        orig_out, orig_score = predict(model, tokenizer, text, device, max_len)
-        result = attack.attack(text, label2id[label])
-        rtype  = ("successful" if isinstance(result, SuccessfulAttackResult)
-                  else "skipped" if isinstance(result, SkippedAttackResult)
-                  else "failed")
-        pert_text = pert_out = pert_score = None
-        pa = getattr(result, "perturbed_result", None)
-        if pa:
-            pert_text = str(pa.attacked_text.text)
-            pert_out, pert_score = predict(model, tokenizer, pert_text, device, max_len)
-        nq = getattr(result, "num_queries", None) \
-             or getattr(getattr(result, "original_result", None), "num_queries", 0) or 0
-        records.append({
-            "original_text":       text,
-            "perturbed_text":      pert_text,
-            "original_score":      orig_score,
-            "perturbed_score":     pert_score,
-            "original_output":     orig_out,
-            "perturbed_output":    pert_out,
-            "ground_truth_output": label,
-            "num_queries":         int(nq),
-            "result_type":         rtype,
-            "pct_words_changed":   pct_changed(text, pert_text),
-        })
-
-    # Save per-example JSONL
-    with (out_dir / "attacks.jsonl").open("w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-
-    # Compute metrics
-    s    = sum(1 for r in records if r["result_type"] == "successful")
-    fail = sum(1 for r in records if r["result_type"] == "failed")
-    sk   = sum(1 for r in records if r["result_type"] == "skipped")
-    tot  = len(records)
-    oa   = sum(1 for r in records if r["original_output"] == r["ground_truth_output"]) / tot
-    aa   = sum(1 for r in records if (r["perturbed_output"] or r["original_output"]) == r["ground_truth_output"]) / tot
-    asr  = s / (s + fail) if (s + fail) else 0.0
-    pcts = [r["pct_words_changed"] for r in records if r["pct_words_changed"] is not None]
-    ap   = float(np.mean(pcts)) if pcts else 0.0
-    aw   = float(np.mean([len(t.split()) for t in texts]))
-    aq   = float(np.mean([r["num_queries"] for r in records]))
-
-    summary = {
-        "dataset": dataset_name, "model": arch, "attack": attack_name,
-        "N": tot, "seed": seed,
-        "num_success": s, "num_fail": fail, "num_skip": sk,
-        "original_accuracy":      round(oa,  4),
-        "accuracy_under_attack":  round(aa,  4),
-        "attack_success_rate":    round(asr, 4),
-        "avg_perturbed_word_pct": round(ap,  4),
-        "avg_num_queries":        round(aq,  2),
-    }
-    with (out_dir / "summary.csv").open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(summary.keys()))
-        w.writeheader()
-        w.writerow(summary)
-
-    stats = {
-        "dataset":                   dataset_name,
-        "model":                     arch,
-        "attack":                    attack_name,
-        "N":                         tot,
-        "seed":                      seed,
-        "num_success":               s,
-        "num_fail":                  fail,
-        "num_skip":                  sk,
-        "original_accuracy":         round(oa,  4),
-        "accuracy_under_attack":     round(aa,  4),
-        "attack_success_rate":       round(asr, 4),
-        "avg_perturbed_word_pct":    round(ap,  4),
-        "avg_words_per_input":       round(aw,  2),
-        "avg_num_queries":           round(aq,  2),
-        "formatted": {
-            "original_accuracy":      f"{oa*100:.1f}%",
-            "accuracy_under_attack":  f"{aa*100:.1f}%",
-            "attack_success_rate":    f"{asr*100:.2f}%",
-            "avg_perturbed_word_pct": f"{ap:.2f}%",
-            "avg_words_per_input":    f"{aw:.2f}",
-            "avg_num_queries":        f"{aq:.2f}",
-        }
-    }
-    with (out_dir / "stats.json").open("w", encoding="utf-8") as f:
-        json.dump(stats, f, indent=2)
-
-    print_summary_box(log, s, fail, sk, tot, oa, aa, asr, ap, aw, aq)
-    log.info(f"\n[run] Results saved to: {out_dir}")
-
-
-def main():
-    cfg         = load_config()
-    dataset_name = cfg["dataset"]["name"]
-    attack_name  = cfg["attack"]["name"]
-    N            = cfg["attack"]["num_examples"]
-    seed         = cfg["attack"]["seed"]
-    max_len      = cfg["model"]["max_length"]
-    dev_cfg      = cfg["model"]["device"]
-    models       = cfg["models"]  # list of {arch, checkpoint}
-
-    if attack_name not in ATTACK_REGISTRY:
-        raise ValueError(f"Unknown attack '{attack_name}'. Options: {sorted(ATTACK_REGISTRY)}")
-
-    set_seed(seed)
-    patch_textattack()
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu") \
-             if dev_cfg == "auto" else torch.device(dev_cfg)
-
-    # Load dataset once — shared across all models
-    ds     = load_dataset(dataset_name, split=cfg["dataset"]["split"]).select(range(min(N, 999999)))
-    texts  = [str(r[cfg["dataset"]["text_field"]])  for r in ds]
-    labels = [str(r[cfg["dataset"]["label_field"]]) for r in ds]
-
-    # Build attack once — shared across all models
-    mod, cls = ATTACK_REGISTRY[attack_name]
-
-    print(f"\n[run] dataset = {dataset_name}")
-    print(f"[run] attack  = {attack_name}  |  N = {N}  |  seed = {seed}")
-    print(f"[run] device  = {device}")
-    print(f"[run] running on {len(models)} model(s): {[m['arch'] for m in models]}\n")
-
-    for m in models:
-        arch = m["arch"]
-        ckpt = ROOT / m["checkpoint"]
-
-        if not ckpt.exists():
-            print(f"[WARN] Checkpoint not found for {arch}: {ckpt} — skipping.")
+    # Targets outer, attacks inner: each model is loaded once per invocation.
+    for spec in targets:
+        name = spec["name"]
+        target = None
+        try:
+            if spec["type"] == "ollama" and int(spec.get("fewshot", 0)) and fewshot is None:
+                fewshot = fewshot_examples(d["name"], d["text_field"], d["label_field"], seed)
+            target = build_target(spec, rt, label_names, fewshot or [])
+        except Exception as e:  # noqa: BLE001
+            setup_logging()
+            log.error("Could not load target %s: %s", name, e)
+            failures.append(f"{name} (load)")
             continue
 
-        # Rebuild attack wrapper per model (each model needs its own wrapper)
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
-        _tokenizer = AutoTokenizer.from_pretrained(ckpt)
-        _model     = AutoModelForSequenceClassification.from_pretrained(ckpt).to(device).eval()
-        atk = getattr(importlib.import_module(mod), cls).build(
-                  HuggingFaceModelWrapper(_model, _tokenizer))
+        for attack_name in attack_names:
+            if attack_name in WHITE_BOX and spec["type"] != "hf":
+                log.warning("Skipping %s/%s: needs gradients, target is black-box.", name, attack_name)
+                continue
+            if attack_name in WORD_LEVEL_MODELS_ONLY:
+                log.warning(
+                    "Skipping %s/%s: TextAttack only supports it on word-level LSTM models, "
+                    "not subword transformers.", name, attack_name)
+                continue
+            run_dir = attack_name if protect else f"{attack_name}_unprotected"
+            out_dir = RESULTS_DIR / dataset_slug / run_dir / name
+            setup_logging(out_dir / "run.log")
+            set_seed(seed)
+            try:
+                budget = spec.get("query_budget", a.get("query_budget"))
+                attack = build_attack(attack_name, target, protect, budget)
+                run_meta = {"config": cfg, "attack": attack_name, "target": spec,
+                            "sample_ids": [e["id"] for e in examples], "query_budget": budget}
+                run_attack(target_name=name, target=target, attack=attack, attack_name=attack_name,
+                           examples=examples, out_dir=out_dir, run_meta=run_meta, resume=not args.fresh)
+            except Exception:  # noqa: BLE001
+                log.exception("%s / %s failed", name, attack_name)
+                failures.append(f"{name}/{attack_name}")
 
-        run_single(
-            arch=arch, ckpt_path=ckpt,
-            dataset=ds, texts=texts, labels=labels,
-            attack=atk, attack_name=attack_name,
-            N=N, seed=seed, max_len=max_len, device=device,
-            dataset_name=dataset_name,
-        )
+        del target
+        try:
+            import torch
 
-    print(f"\n[run] All done. Results in: results/{dataset_name.split('/')[-1]}/{attack_name}/")
+            torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            pass
+
+    log.info("Done. Results under %s", RESULTS_DIR / dataset_slug)
+    if failures:
+        log.error("Failed: %s", failures)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
