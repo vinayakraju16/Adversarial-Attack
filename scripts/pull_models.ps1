@@ -1,7 +1,10 @@
 $ErrorActionPreference = "Stop"
 
-$RemoteHost     = "scr0179@129.120.60.102"
-$RemoteRepoPath = "/home/UNT/scr0179/thesis_work/Adversarial-Attack"
+# Set these as environment variables (kept out of the repo), e.g. in PowerShell:
+#   $env:ADV_REMOTE_HOST = "user@your-gpu-server"
+#   $env:ADV_REMOTE_PATH = "~/adversarial-attack"
+$RemoteHost     = if ($env:ADV_REMOTE_HOST) { $env:ADV_REMOTE_HOST } else { throw "Set `$env:ADV_REMOTE_HOST (e.g. user@gpu-server)" }
+$RemoteRepoPath = if ($env:ADV_REMOTE_PATH) { $env:ADV_REMOTE_PATH } else { "~/adversarial-attack" }
 $LocalRepoPath  = Split-Path -Parent $PSScriptRoot
 
 $models = @("tlink_bert_final", "tlink_roberta_final")
